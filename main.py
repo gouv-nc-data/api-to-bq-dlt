@@ -4,6 +4,7 @@ import logging
 import json
 import dlt
 from dlt.sources.rest_api import rest_api_source
+from dlt.sources.helpers import requests as dlt_requests
 from google.cloud.logging.handlers import StructuredLogHandler
 from google.cloud import secretmanager
 from dotenv import load_dotenv
@@ -96,6 +97,38 @@ def run_pipeline():
         }),
         "resources": api_config.get("resources", [])
     }
+
+    # Timeout / retries HTTP configurables (optionnel, rétro-compatible).
+    # Utile pour les gros exports lents (ex: /exports/json de plusieurs M de lignes)
+    # qui dépassent le timeout par défaut de dlt.
+    # API_REQUEST_TIMEOUT : "<read>" (secondes) ou "<connect>,<read>".
+    # API_REQUEST_MAX_ATTEMPTS : nombre de tentatives (défaut dlt = 5).
+    request_timeout_raw = os.getenv("API_REQUEST_TIMEOUT")
+    if request_timeout_raw:
+        try:
+            if "," in request_timeout_raw:
+                connect_s, read_s = (float(x) for x in request_timeout_raw.split(",", 1))
+                request_timeout = (connect_s, read_s)
+            else:
+                request_timeout = float(request_timeout_raw)
+        except ValueError as e:
+            logging.error(f"API_REQUEST_TIMEOUT invalide ('{request_timeout_raw}'): {e}")
+            sys.exit(1)
+
+        client_kwargs = {"request_timeout": request_timeout}
+        max_attempts_raw = os.getenv("API_REQUEST_MAX_ATTEMPTS")
+        if max_attempts_raw:
+            try:
+                client_kwargs["request_max_attempts"] = int(max_attempts_raw)
+            except ValueError as e:
+                logging.error(f"API_REQUEST_MAX_ATTEMPTS invalide ('{max_attempts_raw}'): {e}")
+                sys.exit(1)
+
+        source_config["client"]["session"] = dlt_requests.Client(**client_kwargs).session
+        # NB: rest_api attend une requests.Session sur client.session, d'où .session
+        # sur le wrapper dlt_requests.Client (qui porte la config timeout/retry).
+        logging.info(f"Session HTTP personnalisée : timeout={request_timeout}s, "
+                     f"max_attempts={client_kwargs.get('request_max_attempts', 'défaut')}.")
 
     source = rest_api_source(source_config)
 
