@@ -29,7 +29,9 @@ else:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
         stream=sys.stdout
     )
-    os.environ["RUNTIME__LOG_FORMAT"] = "TEXT"
+    # dlt interprète RUNTIME__LOG_FORMAT comme un format `{`-style (sauf "JSON").
+    # "TEXT" littéral -> 'invalid format: no fields'. On passe un vrai format.
+    os.environ["RUNTIME__LOG_FORMAT"] = "{asctime}|[{levelname}]|{name}|{message}"
 
 logging.getLogger().setLevel(log_level)
 os.environ["RUNTIME__LOG_LEVEL"] = log_level_name
