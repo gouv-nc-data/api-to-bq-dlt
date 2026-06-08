@@ -14,9 +14,18 @@ La configuration se fait via des variables d'environnement.
 
 ### Paramètres API
 - `API_BASE_URL` : URL de base de l'API (ex: `https://api.github.com/`).
-- `API_SECRET` : Nom du secret dans Secret Manager contenant le token (Optionnel).
+- `API_SECRET` : Nom (chemin Secret Manager) du secret contenant le token/clé (Optionnel).
 - `API_AUTH_TYPE` : Type d'auth (`bearer` ou `api_key`. Défaut: `bearer`).
+- `API_KEY_NAME` : (auth `api_key`) nom du paramètre/header (Défaut: `Authorization`).
+- `API_KEY_LOCATION` : (auth `api_key`) `header` (défaut), `query` ou `cookie`.
 - `API_CONFIG` : JSON définissant les ressources et l'incrémental.
+
+### Robustesse réseau (optionnel)
+Utile pour les gros `/exports` lents qui dépassent le timeout par défaut de `dlt`.
+- `API_REQUEST_TIMEOUT` : timeout HTTP en secondes — `"<read>"` ou `"<connect>,<read>"` (ex: `"600"` ou `"10,600"`).
+- `API_REQUEST_MAX_ATTEMPTS` : nombre de tentatives (Défaut `dlt` = 5).
+
+Non défini ⇒ comportement `dlt` par défaut (rétro-compatible).
 
 ### Exemple de `API_CONFIG` (Incrémental)
 ```json
@@ -38,6 +47,47 @@ La configuration se fait via des variables d'environnement.
   ]
 }
 ```
+
+### Incrémental avec placeholder (filtre côté serveur)
+
+Quand l'API attend une **expression** de filtre (et non une simple valeur), on injecte la
+valeur du curseur via le placeholder `{incremental.start_value}` dans `params`, et on déclare
+le bloc `incremental` à côté. `dlt` remplace le placeholder par `initial_value` au 1er run, puis
+par le max du curseur aux runs suivants → l'API ne renvoie que les nouvelles lignes.
+
+#### Exemple OpenDataSoft (ODS Explore v2) — détail des hits, gros volume
+
+`ods-api-monitoring` peut compter plusieurs millions de lignes ; l'endpoint `records` plafonne
+à 10000, donc on passe par `exports/json` (tableau plat, non paginé) + filtre incrémental `where`.
+
+```json
+{
+  "paginator": { "type": "single_page" },
+  "resource_defaults": {},
+  "resources": [
+    {
+      "name": "ods_api_monitoring",
+      "write_disposition": "append",
+      "endpoint": {
+        "path": "monitoring/datasets/ods-api-monitoring/exports/json",
+        "data_selector": "$",
+        "params": { "where": "timestamp > '{incremental.start_value}'" },
+        "incremental": { "cursor_path": "timestamp", "initial_value": "1970-01-01T00:00:00Z" }
+      }
+    }
+  ]
+}
+```
+
+Avec `API_AUTH_TYPE=api_key`, `API_KEY_NAME=apikey`, `API_KEY_LOCATION=query`.
+
+- **`resource_defaults: {}`** est requis : le défaut intégré (`primary_key: "id"`, `merge`) ferait
+  échouer l'incrémental (`id` absent de l'export) — on le neutralise.
+- **`append`** (pas `merge`) : l'incrémental `>` strict ne renvoie que le strictement nouveau à
+  chaque run → pas de doublon, pas besoin de clé. (Un `merge` ici échouerait : l'export n'a pas de
+  `record.id`, et une clé naturelle inclurait des colonnes nullables → `Cannot coerce NULL`.)
+- 1er run = fenêtre complète (prévoir `API_REQUEST_TIMEOUT` élevé + mémoire), runs suivants = le nouveau.
+  Les lignes déjà chargées restent → historique conservé au-delà de la fenêtre glissante de l'API.
 
 ## Build & Run
 ```bash
