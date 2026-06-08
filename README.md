@@ -63,11 +63,11 @@ par le max du curseur aux runs suivants → l'API ne renvoie que les nouvelles l
 ```json
 {
   "paginator": { "type": "single_page" },
+  "resource_defaults": {},
   "resources": [
     {
       "name": "ods_api_monitoring",
-      "write_disposition": "merge",
-      "primary_key": ["timestamp", "user_ip_addr", "api", "size_res", "exec_time"],
+      "write_disposition": "append",
       "endpoint": {
         "path": "monitoring/datasets/ods-api-monitoring/exports/json",
         "data_selector": "$",
@@ -80,7 +80,14 @@ par le max du curseur aux runs suivants → l'API ne renvoie que les nouvelles l
 ```
 
 Avec `API_AUTH_TYPE=api_key`, `API_KEY_NAME=apikey`, `API_KEY_LOCATION=query`.
-1er run = fenêtre complète (prévoir `API_REQUEST_TIMEOUT` élevé + mémoire), runs suivants = uniquement le nouveau. Le `merge` sur clé naturelle dédoublonne et conserve l'historique au-delà de la fenêtre glissante de l'API.
+
+- **`resource_defaults: {}`** est requis : le défaut intégré (`primary_key: "id"`, `merge`) ferait
+  échouer l'incrémental (`id` absent de l'export) — on le neutralise.
+- **`append`** (pas `merge`) : l'incrémental `>` strict ne renvoie que le strictement nouveau à
+  chaque run → pas de doublon, pas besoin de clé. (Un `merge` ici échouerait : l'export n'a pas de
+  `record.id`, et une clé naturelle inclurait des colonnes nullables → `Cannot coerce NULL`.)
+- 1er run = fenêtre complète (prévoir `API_REQUEST_TIMEOUT` élevé + mémoire), runs suivants = le nouveau.
+  Les lignes déjà chargées restent → historique conservé au-delà de la fenêtre glissante de l'API.
 
 ## Build & Run
 ```bash
