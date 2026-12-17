@@ -89,6 +89,30 @@ Avec `API_AUTH_TYPE=api_key`, `API_KEY_NAME=apikey`, `API_KEY_LOCATION=query`.
 - 1er run = fenêtre complète (prévoir `API_REQUEST_TIMEOUT` élevé + mémoire), runs suivants = le nouveau.
   Les lignes déjà chargées restent → historique conservé au-delà de la fenêtre glissante de l'API.
 
+### Curseur protégé contre les dates dans le futur
+
+Par défaut le curseur incrémental est le **max** de `cursor_path`. Une seule ligne source avec
+une date aberrante (ex. `2032-03-17`) suffit donc à le bloquer : tous les runs suivants demandent
+« modifié depuis 2032 », ne ramènent rien, et le job reste vert.
+
+Pour s'en protéger, nommer la fonction de curseur dans le bloc `incremental` :
+
+```json
+"incremental": {
+  "cursor_path": "dateMaj",
+  "initial_value": "2000-01-01T00:00:00",
+  "last_value_func": "max_ignoring_future"
+}
+```
+
+- Les valeurs au-delà de **maintenant + 1 jour** (UTC) sont ignorées pour le calcul du curseur.
+  La tolérance d'un jour couvre les dates en heure locale sans fuseau.
+- Vaut pour des curseurs en **chaîne ISO 8601** (`AAAA-MM-JJTHH:MM:SS…`).
+- Les lignes datées dans le futur ne sont plus chargées (sauf au tout premier run d'un incrémental
+  sans `initial_value`) : elles restent telles que chargées précédemment.
+- Un curseur **déjà** bloqué dans le futur n'est pas réparé : il faut en plus réinitialiser l'état
+  dlt du pipeline.
+
 ## Build & Run
 ```bash
 docker build -t api-to-bq-dlt .

@@ -2,6 +2,7 @@ import os
 import sys
 import logging
 import json
+from datetime import datetime, timedelta, timezone
 import dlt
 from dlt.sources.rest_api import rest_api_source
 from dlt.sources.helpers import requests as dlt_requests
@@ -47,6 +48,37 @@ def get_secret(secret_name):
         logging.error(f"Erreur lors de l'accès au secret {secret_name}: {e}")
         return None
 
+def max_ignoring_future(values):
+    """`last_value_func` dlt : max du curseur en ignorant les dates dans le futur.
+
+    Une seule ligne source avec une date aberrante (ex. 2032) suffit a bloquer
+    un incremental `max` : le curseur saute dans le futur et tous les runs
+    suivants ne ramenent plus rien, sans erreur.
+    Vaut pour des curseurs en chaine ISO 8601. La tolerance d'un jour couvre les
+    dates en heure locale sans fuseau, quel que soit le decalage avec UTC.
+    """
+    limit = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%S")
+    past = [v for v in values if v is not None and str(v)[:19] <= limit]
+    return max(past) if past else None
+
+
+# Fonctions de curseur utilisables par leur nom dans API_CONFIG (qui est du JSON,
+# donc sans callable) : "incremental": {"last_value_func": "max_ignoring_future"}.
+LAST_VALUE_FUNCS = {"max_ignoring_future": max_ignoring_future}
+
+
+def resolve_last_value_funcs(resources):
+    """Remplace les noms de LAST_VALUE_FUNCS par le callable. "min"/"max" restent a dlt."""
+    for resource in resources:
+        endpoint = resource.get("endpoint") if isinstance(resource, dict) else None
+        if not isinstance(endpoint, dict):
+            continue
+        params = endpoint.get("params") or {}
+        for config in [endpoint.get("incremental"), *params.values()]:
+            if isinstance(config, dict) and config.get("last_value_func") in LAST_VALUE_FUNCS:
+                config["last_value_func"] = LAST_VALUE_FUNCS[config["last_value_func"]]
+
+
 def run_pipeline():
     # Paramètres de base
     base_url = os.getenv("API_BASE_URL")
@@ -83,6 +115,10 @@ def run_pipeline():
     except json.JSONDecodeError as e:
         logging.error(f"Erreur lors du parsing de API_CONFIG: {e}")
         sys.exit(1)
+
+    resolve_last_value_funcs(
+        [*api_config.get("resources", []), api_config.get("resource_defaults", {})]
+    )
 
     logging.info(f"Démarrage de la pipeline API -> BigQuery (Dataset: {bq_dataset_id})")
 
